@@ -1,0 +1,1 @@
+spark-submit --master yarn --num-executors 15 --executor-cores 2 --executor-memory 5G ./scripts/predict_taxi_revenue.py -year 2026 -month 12 -day 1 -hour 11 -pickup_location_id 132 -is_holiday 0

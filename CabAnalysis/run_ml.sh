@@ -1,0 +1,1 @@
+spark-submit --master yarn --num-executors 15 --executor-cores 2 --executor-memory 5G --py-files ./scripts/taxi_schema.py ./scripts/spark_taxi.py
