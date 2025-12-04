@@ -9,13 +9,21 @@ from pyspark.ml.regression import RandomForestRegressor
 from pyspark.ml import Pipeline
 from pyspark.ml.evaluation import RegressionEvaluator
 
-TRAIN_YEARS = [2023]
-TEST_YEAR = 2024
-ALL_YEARS = TRAIN_YEARS + [TEST_YEAR]
+TRAIN_FRACTION = 0.8
+SPLIT_SEED = 67
 
-FEATURE_COLS = ["year", "month", "day_of_week", "hour", "is_weekend", "is_holiday", "pickup_location_id"]
+FEATURE_COLS = [
+    "month",
+    "day_of_week",
+    "hour",
+    "is_weekend",
+    "is_holiday",
+    "pickup_location_id",
+    "revenue_per_distance",
+]
 OUTPUT_PATH = "/user/C836003295/taxi_out/taxi_ml_model_2023"
-EVAL_PATH = "/user/C836003295/taxi_out/accuracy_on_2023_2024.csv"
+EVAL_PATH = "/user/C836003295/taxi_out/accuracy_by_location_split.csv"
+
 spark = SparkSession.builder.appName('taxi_ml').master('yarn').getOrCreate()
 
 holiday_dates = [(d, 1) for d in ts.US_HOLIDAYS]
@@ -29,8 +37,6 @@ for path in ts.file_paths_ml:
     else:
         df = df.unionByName(temp_df)
 
-df = df.withColumn("year", year(col("tpep_pickup_datetime")))
-df = df.filter(col("year").isin(ALL_YEARS))
 df = df.withColumn("month", month(col("tpep_pickup_datetime")))\
        .withColumn("day_of_week", dayofweek(col("tpep_pickup_datetime")))\
        .withColumn("hour", hour(col("tpep_pickup_datetime")))\
@@ -41,16 +47,30 @@ df = df.drop("pickup_date")
 
 df = df.withColumn("revenue", col("total_amount"))
 df = df.withColumn("revenue_log", log1p(col("revenue")))
-
-agg_df = df.groupBy("pickup_location_id", "hour", "day_of_week", "month", "year", "is_holiday", "is_weekend").agg(
-    avg("revenue").alias("revenue"),
-    avg("revenue_log").alias("revenue_log")
+df = df.withColumn(
+    "revenue_per_distance",
+    when(col("trip_distance") > 0, col("revenue") / col("trip_distance")).otherwise(lit(None))
 )
 
-agg_df = agg_df.filter(col("revenue_log").isNotNull() & ~isnan(col("revenue_log")))
+agg_df = df.groupBy("pickup_location_id", "hour", "day_of_week", "month", "is_holiday", "is_weekend").agg(
+    avg("revenue").alias("revenue"),
+    avg("revenue_log").alias("revenue_log"),
+    avg("revenue_per_distance").alias("revenue_per_distance"),
+)
 
-train_df = agg_df.filter(col("year").isin(TRAIN_YEARS))
-test_df = agg_df.filter(col("year") == TEST_YEAR)
+agg_df = agg_df.filter(
+    col("revenue_log").isNotNull()
+    & ~isnan(col("revenue_log"))
+    & col("revenue_per_distance").isNotNull()
+    & ~isnan(col("revenue_per_distance"))
+)
+
+loc_split = agg_df.select("pickup_location_id").distinct().withColumn("split_rand", rand(SPLIT_SEED))
+train_locs = loc_split.filter(col("split_rand") <= TRAIN_FRACTION).select("pickup_location_id")
+test_locs = loc_split.filter(col("split_rand") > TRAIN_FRACTION).select("pickup_location_id")
+
+train_df = agg_df.join(train_locs, "pickup_location_id", "inner")
+test_df = agg_df.join(test_locs, "pickup_location_id", "inner")
 
 vector_assembler = VectorAssembler(inputCols=FEATURE_COLS, outputCol="features")
 rf = RandomForestRegressor(featuresCol="features", labelCol="revenue_log", numTrees=500, maxDepth=12, seed=67)
