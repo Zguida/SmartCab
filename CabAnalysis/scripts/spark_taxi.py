@@ -5,7 +5,7 @@ from pyspark.sql.window import Window
 import taxi_schema as ts
 from functools import reduce
 from pyspark.ml.feature import VectorAssembler, OneHotEncoder, StringIndexer
-from pyspark.ml.regression import GBTRegressor
+from pyspark.ml.regression import RandomForestRegressor
 from pyspark.ml import Pipeline
 from pyspark.ml.evaluation import RegressionEvaluator
 
@@ -13,17 +13,11 @@ TRAIN_FRACTION = 0.8
 SPLIT_SEED = 67
 
 FEATURE_COLS = [
-    "month",
-    "day_of_week",
-    "hour",
-    "is_weekend",
-    "is_holiday",
-    "revenue_per_distance",
-    "trip_distance_avg",
-    "pickup_location_id_ohe",
+    "month","day_of_week","hour","is_weekend","is_holiday",
+    "trip_distance_avg", "pickup_location_id_idx"
 ]
-OUTPUT_PATH = "/user/C836003295/taxi_out/taxi_ml_model_2023"
-EVAL_PATH = "/user/C836003295/taxi_out/accuracy_by_location_split.csv"
+OUTPUT_PATH = "hdfs:///user/C836238656/taxi_out/taxi_ml_model"
+EVAL_PATH = "hdfs:///user/C836238656/taxi_out/accuracy_by_location_split.csv"
 
 spark = SparkSession.builder.appName('taxi_ml').master('yarn').getOrCreate()
 
@@ -65,25 +59,50 @@ agg_df = agg_df.filter(
 )
 
 loc_split = agg_df.select("pickup_location_id").distinct().withColumn("split_rand", rand(SPLIT_SEED))
-train_locs = loc_split.filter(col("split_rand") <= TRAIN_FRACTION).select("pickup_location_id")
-test_locs = loc_split.filter(col("split_rand") > TRAIN_FRACTION).select("pickup_location_id")
-
-train_df = agg_df.join(train_locs, "pickup_location_id", "inner")
-test_df = agg_df.join(test_locs, "pickup_location_id", "inner")
 
 pickup_indexer = StringIndexer(
     inputCol="pickup_location_id",
     outputCol="pickup_location_id_idx",
     handleInvalid="keep"
 )
-pickup_encoder = OneHotEncoder(
+
+indexer_model = pickup_indexer.fit(agg_df)
+indexer_model.write().overwrite().save(OUTPUT_PATH + "_indexer")
+
+train_locs = loc_split.filter(col("split_rand") <= TRAIN_FRACTION).select("pickup_location_id")
+test_locs = loc_split.filter(col("split_rand") > TRAIN_FRACTION).select("pickup_location_id")
+
+train_df = agg_df.join(train_locs, "pickup_location_id", "inner")
+test_df = agg_df.join(test_locs, "pickup_location_id", "inner")
+
+train_df = indexer_model.transform(train_df)
+test_df = indexer_model.transform(test_df)
+
+encoder = OneHotEncoder(
     inputCols=["pickup_location_id_idx"],
-    outputCols=["pickup_location_id_ohe"],
+    outputCols=["pickup_location_ohe"],
     handleInvalid="keep"
 )
-vector_assembler = VectorAssembler(inputCols=FEATURE_COLS, outputCol="features")
-gbt = GBTRegressor(featuresCol="features", labelCol="revenue_log", maxDepth=8, maxIter=150, seed=67)
-pipeline = Pipeline(stages=[pickup_indexer, pickup_encoder, vector_assembler, gbt])
+
+vector_assembler = VectorAssembler(
+    inputCols=[
+        "month","day_of_week","hour","is_weekend",
+        "is_holiday","trip_distance_avg","pickup_location_ohe"
+    ],
+    outputCol="features"
+)
+
+rf = RandomForestRegressor(
+    featuresCol="features",
+    labelCol="revenue_log",
+    numTrees=80,
+    maxDepth=10,
+    maxBins=64,           # safe
+    featureSubsetStrategy="auto",
+    seed=67
+)
+
+pipeline = Pipeline(stages=[encoder, vector_assembler, rf])
 
 model = pipeline.fit(train_df)
 predictions = model.transform(test_df)

@@ -5,7 +5,7 @@ from pyspark.sql.functions import *
 import holidays
 US_HOLIDAYS = holidays.US(years=range(2011, 2024))
 
-NEEDED_COLS = ["pickup_location_id", "tpep_pickup_datetime", "trip_distance", "passenger_count", "payment_type", "fare_amount", "total_amount"]
+NEEDED_COLS = ["pickup_location_id", "tpep_pickup_datetime", "trip_distance", "fare_amount", "total_amount"]
 MIN_TRIP_DISTANCE = 0.001
 MAX_TRIP_DISTANCE = 100
 MIN_PASSENGER_COUNT = 1
@@ -20,19 +20,11 @@ trip_schema = StructType([
     StructField("vendor_id",IntegerType(), True),
     StructField("tpep_pickup_datetime", TimestampType(), True),
     StructField("tpep_dropoff_datetime", TimestampType(), True),
-    StructField("passenger_count", DoubleType(), True),
     StructField("trip_distance", DoubleType(), True),
-    StructField("rate_code_id", IntegerType(), True),
-    StructField("store_and_fwd_flag", StringType(), True),
     StructField("pickup_location_id", ShortType(), True),
     StructField("dropoff_location_id", ShortType(), True),
-    StructField("payment_type", IntegerType(), True),
     StructField("fare_amount", DoubleType(), True),
-    StructField("extra", DoubleType(), True),
-    StructField("mta_tax", DoubleType(), True),
     StructField("tip_amount", DoubleType(), True),
-    StructField("tolls_amount", DoubleType(), True),
-    StructField("improvement_surcharge", DoubleType(), True),
     StructField("total_amount", DoubleType(), True),
 ])
 
@@ -44,21 +36,13 @@ with open("misc/filelist_ml.txt", "r") as f:
 
 def fix_names(df: DataFrame) -> DataFrame:
     return (df
-        .withColumnRenamed("VendorID", "vendor_id")
-        .withColumnRenamed("PULocationID", "pickup_location_id")
-        .withColumnRenamed("DOLocationID", "dropoff_location_id")
-        .withColumnRenamed("RatecodeID", "rate_code_id")
+        .withColumnRenamed("puLocationID", "pickup_location_id")
+        .withColumnRenamed("doLocationID", "dropoff_location_id")
     )
 
 
 def filter_df(df: DataFrame) -> DataFrame:
     filter_conditions = []
-
-    filter_conditions.append(col("payment_type") != VOIDED_TRIP)
-    filter_conditions.append(col("payment_type") != UNKNOWN)
-    filter_conditions.append(col("rate_code_id") != NULL)
-    filter_conditions.append(col("passenger_count") >= MIN_PASSENGER_COUNT)
-    filter_conditions.append(col("passenger_count") < MAX_PASSENGER_COUNT)
 
     filter_conditions.append(col("trip_distance") >= MIN_TRIP_DISTANCE) 
     filter_conditions.append(col("trip_distance") <= MAX_TRIP_DISTANCE)

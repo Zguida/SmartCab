@@ -2,23 +2,21 @@ from pyspark.sql import SparkSession
 from pyspark.sql.functions import *
 from pyspark.ml import PipelineModel
 from pyspark.sql import DataFrame
+from pyspark.ml.feature import StringIndexerModel
 import argparse
 import datetime
 
 
-MODEL_PATH = "hdfs:///user/C836003295/taxi_out/taxi_ml_model_2023"
+MODEL_PATH = "hdfs:///user/C836238656/taxi_out/taxi_ml_model"
+INDEXER_PATH = "hdfs:///user/C836238656/taxi_out/taxi_ml_model_indexer"
 FEATURE_COLS = [
-    "month",
-    "day_of_week",
-    "hour",
-    "is_weekend",
-    "is_holiday",
-    "trip_distance_avg",
-    "pickup_location_id",
+    "month","day_of_week","hour","is_weekend","is_holiday",
+    "trip_distance_avg", "pickup_location_id_idx"
 ]
 spark = SparkSession.builder.appName("taxi_predict").getOrCreate()
 spark.sparkContext.setLogLevel("ERROR")
 MODEL = PipelineModel.load(MODEL_PATH)
+indexer_model = StringIndexerModel.load(INDEXER_PATH)
 
 def create_input_df(month:int, day_of_week:int, hour:int, is_weekend:int, is_holiday:int, trip_distance_avg:float, pickup_location_id:int)->DataFrame:
     data = [(month, day_of_week, hour, is_weekend, is_holiday, trip_distance_avg, pickup_location_id)]
@@ -26,7 +24,10 @@ def create_input_df(month:int, day_of_week:int, hour:int, is_weekend:int, is_hol
 
 def predict_revenue(month:int, day_of_week:int, hour:int, is_weekend:int, is_holiday:int, trip_distance_avg:float, pickup_location_id:int)->DataFrame:
     input_df = create_input_df(month, day_of_week, hour, is_weekend, is_holiday, trip_distance_avg, pickup_location_id)
-    predictions = MODEL.transform(input_df)
+    indexed_df = indexer_model.transform(input_df)
+    indexed_df = indexed_df.withColumn("pickup_location_id_idx", col("pickup_location_id_idx").cast("double"))
+
+    predictions = MODEL.transform(indexed_df)
     revenue_pred = predictions.select(expm1(col("prediction"))).collect()[0][0]
     return revenue_pred
 
